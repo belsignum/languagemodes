@@ -5,17 +5,17 @@ This TYPO3 extension allows you to dynamically override the `fallbackType` for `
 ## 🧩 Features
 
 - Define language fallback behavior (`free`, `fallback`, `strict`) per language version of each page
-- Fully compatible with TYPO3 v12
-- Uses `SiteFinder` and `SiteConfiguration` XCLASS for clean and early injection
+- Compatible with TYPO3 v13
+- Uses a frontend middleware that runs after page resolution and before the frontend is initialised
 - Modifies both `SiteLanguage` and `LanguageAspect` at runtime
 - Configuration is cached safely and applies consistently across the TYPO3 request lifecycle
-- No core patch required since v12
+- No core patch required
 
 ## 🔧 How it works
 
 - A `select` field is added to the `pages` table (`tx_languagemodes_mode`)
 - This field is **only visible in translated pages** (i.e., `sys_language_uid > 0`)
-- When a page is resolved, the SiteFinder XCLASS loads the language-specific configuration from the DB and replaces the SiteLanguage for the current request
+- When a page is resolved, the `PageLanguageModeResolver` middleware loads the language-specific configuration from the DB and replaces the `Site` and `SiteLanguage` for the current request
 - Additionally, the `LanguageAspect` is updated to ensure proper behavior in content fetching and overlays
 
 ## 🛠 Installation
@@ -39,46 +39,25 @@ No special configuration needed. Once the extension is installed:
 
 If no value is selected, the global fallback behavior from the site config applies.
 
-## 🧠 Why we use `SiteFinder` / `SiteConfiguration` – and not Middleware, Events or Hooks
+## 🧠 How the override is applied (TYPO3 v13)
 
-TYPO3 offers multiple ways to influence site and language resolution.
-After extensive evaluation, this extension **intentionally avoids** Middleware or Event-based approaches for the following reasons:
+TYPO3 v12 versions of this extension XCLASSed `SiteFinder` and `SiteConfiguration`. In TYPO3 v13
+`SiteFinder` is a `readonly` class without state of its own, so that approach no longer works.
 
-### ❌ Why not Middleware?
+Instead, the `PageLanguageModeResolver` middleware runs after `typo3/cms-frontend/page-resolver` and
+before `typo3/cms-frontend/tsfe`:
 
-- Middlewares like `typo3/cms-frontend/site` resolve the site and language context **before** any custom fallback logic can take effect.
-- Injecting a modified `SiteLanguage` or `LanguageAspect` into `$GLOBALS['TYPO3_REQUEST']` **after site resolution** has **no influence** on the request lifecycle.
-- Custom middlewares cannot safely override fallbackType without risk of unstable or version-dependent behavior.
+- It reads `tx_languagemodes_mode` for the resolved page and language.
+- If the mode differs from the site language's `fallbackType`, it builds a new `Site` from the raw site
+  configuration with the overridden `fallbackType` (keeping the site settings, TypoScript and TSconfig).
+- It replaces the site in TYPO3's runtime site cache, so `SiteFinder` returns it for the rest of the
+  request, and passes the request on with the new `site` and `language` attributes.
+- TYPO3 then builds the `LanguageAspect` from that `SiteLanguage` while initialising the frontend, so
+  content fetching and overlays follow the overridden mode.
 
-### ❌ Why not Events?
-
-- Events such as `BootCompletedEvent` or `SiteConfigurationBeforeWriteEvent` are either:
-    - **Too early** (before routing and site resolution),
-    - **Too late** (after the fallback logic has already been applied),
-    - or only trigger on configuration **write operations**, not at runtime.
-- As of TYPO3 v12, there is **no `ModifyResolvedSiteLanguageEvent`** or similar that would allow request-based manipulation of fallback behavior.
-
-### ❌ Why not Hooks?
-
-- While legacy hooks like `configArrayPostProc` are still technically available in TYPO3 v12, they no longer have meaningful influence on language resolution.
-- These hooks operate after `TSFE` initialization and only affect TypoScript-based values like `config.sys_language_mode`.
-- Since TYPO3 v9+, language fallback is controlled via `SiteLanguage` and `Context`, not TypoScript.
-- Hook-based solutions are not reliable in modern TYPO3 setups and are not suitable for manipulating `SiteLanguage` or `LanguageAspect`.
-
-➡️ Therefore, we avoid using legacy hooks and rely on early runtime overrides instead.
-
-### ✅ Why `SiteFinder` and `SiteConfiguration` XCLASSing is used
-
-- `SiteFinder` and `SiteConfiguration` are part of the early site and language resolution process.
-- By XCLASSing both, the extension can:
-    - Load the language-specific configuration from the database
-    - Dynamically set the `fallbackType` per language and page
-    - Safely inject a new `SiteLanguage` and corresponding `LanguageAspect` into the runtime context
-- This approach is:
-    - Core-compliant
-    - Fully runtime-safe
-    - Patch-free
-    - Compatible with TYPO3 v12+
+The backend XCLASSes (`PageLayoutContext`, `LanguageColumn`, `GridColumnItem` and
+`EditDocumentController`) make the Page module and record editing treat a page in `free` mode like
+TYPO3's native free translation mode.
 
 
 ## 🧑‍💻 Credits
